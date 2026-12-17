@@ -1,5 +1,9 @@
 #!/bin/bash
 # AfterTune - Script de Publicación Rápida en PyPI (VENV version)
+# Opera en su propio directorio, no en el cwd.
+set -e
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
 GREEN='\033[0;32m'
 CYAN='\033[0;36m'
@@ -20,7 +24,7 @@ pip install build twine --quiet
 
 # 3. Limpiar versiones antiguas
 echo -e "🧹 Limpiando versiones anteriores..."
-rm -rf dist/ build/ *.egg-info
+rm -rf dist/ build/ src/*.egg-info
 
 # 4. Construir el paquete
 echo -e "🏗️  Construyendo paquete..."

@@ -11,8 +11,20 @@ NOISE_PATTERNS = [
 ]
 
 def safe_name(name: str) -> str:
-    name = name.strip() or "Unknown"
-    return re.sub(r'[\\/*?:"<>|]', "_", name)
+    """Único punto de sanitización para nombres de carpeta (géneros).
+
+    Garantiza un único componente de ruta: sin separadores, sin "." ni
+    ".." (que escaparían de la biblioteca) y sin caracteres ilegales.
+    Cualquier género que venga de tags, reglas, APIs o del usuario debe
+    pasar por aquí antes de convertirse en carpeta; ``organizer`` además
+    verifica la contención del destino final.
+    """
+    name = re.sub(r'[\x00-\x1f\x7f\\/*?:"<>|]', "_", str(name or "")).strip()
+    # Windows no admite puntos/espacios finales; "." y ".." no son nombres.
+    name = name.strip(". ").strip()
+    if not name or set(name) <= {"."}:
+        return "Unknown"
+    return name
 
 def clean_stem(stem: str) -> str:
     s = stem.replace('_', ' ')
