@@ -3,11 +3,17 @@ import math
 import time
 import shutil
 import tempfile
-import requests
 from pathlib import Path
 
-import yt_dlp
-from mutagen import File
+try:  # Opcionales: sin ellos, descargar no funciona pero organizar sí.
+    import requests
+except ImportError:  # pragma: no cover
+    requests = None
+
+try:
+    import yt_dlp
+except ImportError:  # pragma: no cover
+    yt_dlp = None
 
 from .utils import safe_name, parse_filename
 
@@ -145,67 +151,6 @@ def _query_words(query: str) -> set:
     return {w for w in re.findall(r'\w+', query.lower()) if len(w) > 1 and w not in stopwords}
 
 
-def _score_v1(entry: dict, query: str = "") -> float:
-    title = (entry.get("title") or "").lower()
-    channel = (entry.get("channel") or "").lower()
-    dur = entry.get("duration") or 0
-    views = entry.get("view_count") or 0
-    score = 0.0
-    
-    if query:
-        q_words = _query_words(query)
-        title_words = set(re.findall(r'\w+', title))
-        if q_words:
-            overlap = len(q_words & title_words) / len(q_words)
-            score += overlap * 100 # Aumentamos peso de coincidencia
-            score -= len(q_words - title_words) * 20
-        
-        # Bonus si el canal coincide con el artista buscado
-        channel_words = set(re.findall(r'\w+', channel))
-        if q_words & channel_words:
-            score += 50
-
-    # Penalizaciones fuertes
-    for w in PENALTY_WORDS:
-        if w in title:
-            score -= 60
-            
-    # Penalizar específicamente Lyrics/Letra si buscamos calidad oficial
-    if "lyrics" in title or "letra" in title:
-        score -= 40
-            
-    # Bonificaciones estratégicas
-    if "visualizer" in title:
-        score += 80
-    
-    if "official audio" in title or "audio oficial" in title:
-        score += 70
-    elif "audio" in title:
-        score += 30
-        
-    if "vevo" in channel or "oficial" in channel or "official" in channel:
-        score += 40
-            
-    # Prioridad máxima: Canales Topic (Distribución oficial de YouTube Music)
-    if channel.endswith(" - topic"):
-        score += 100
-        
-    # Duración ideal de una canción
-    if 90 <= dur <= 360:
-        score += 30
-    elif dur > 600:
-        score -= 100
-    elif dur > 420:
-        score -= 40
-        
-    if views > 0:
-        # El peso de las visitas es dominante (x10.0) para que la versión oficial popular 
-        # (millones de views) siempre aplaste a resubidos o versiones secundarias (miles de views).
-        score += math.log10(views) * 10.0
-        
-    return score
-
-
 def _score(entry: dict, query: str = "") -> float:
     title = (entry.get("title") or "").lower()
     channel = (entry.get("channel") or "").lower()
@@ -276,6 +221,9 @@ def _score(entry: dict, query: str = "") -> float:
 
 
 def search_youtube(query: str, max_results: int = 5) -> list:
+    if yt_dlp is None:
+        print(" ⚠ Falta yt-dlp: instálalo con pip install yt-dlp")
+        return []
     opts = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(f"ytsearch{max_results * 3}:{query}", download=False)
@@ -333,6 +281,8 @@ def _parse_yt_title(yt_title: str):
 
 
 def _fetch_genre(query: str, headers: dict) -> str | None:
+    if requests is None:
+        return None
     try:
         r = requests.get(
             "https://musicbrainz.org/ws/2/recording",
@@ -411,9 +361,13 @@ def _ask_unknown_genre(track_title: str, yt_channel: str, unknown_folder: str) -
     return safe_name(raw)
 
 
-from .organizer import genre_from_rules, genre_from_tags, move_file, genre_from_musicbrainz, genre_from_itunes
+from .organizer import genre_from_rules, move_file, genre_from_musicbrainz, genre_from_itunes, simplify_genre
 
 def download_and_organize(url: str, dest_dir: Path, cfg: dict, audio_format: str = "mp3", yt_title: str = "", yt_channel: str = "", auto_mode: bool = False):
+    if yt_dlp is None:
+        print("\n ⚠ Falta yt-dlp: instálalo con pip install yt-dlp")
+        return
+    dest_dir = Path(dest_dir).expanduser()
     if not yt_title:
         try:
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as ydl:
@@ -479,8 +433,14 @@ def download_and_organize(url: str, dest_dir: Path, cfg: dict, audio_format: str
                 if new_genre:
                     genre = safe_name(new_genre.title())
 
-            target = move_file(archivo, genre, dest_dir)
-            print_result(artist, extra, genre, target)
+            if genre != unknown_folder:
+                genre = simplify_genre(genre, cfg.get("genre_map", {}))
+            try:
+                target = move_file(archivo, genre, dest_dir)
+            except Exception as e:
+                print(f"\n ⚠ No se pudo mover {archivo.name}: {e}")
+                continue
+            print_result(artist, extra, target.parent.name, target)
 
             # Si es Termux, notificar al escáner de medios de Android en segundo plano
             from .config import IS_TERMUX

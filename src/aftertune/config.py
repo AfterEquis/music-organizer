@@ -2,7 +2,6 @@ import json
 import os
 import shutil
 import sys
-import subprocess
 from pathlib import Path
 
 CONFIG_FILE = Path(__file__).parent / "config.json"
@@ -23,7 +22,7 @@ def _default_music_dir() -> str:
     # 1. Intentar variable de entorno XDG_MUSIC_DIR
     xdg = os.environ.get("XDG_MUSIC_DIR")
     if xdg:
-        return xdg
+        return os.path.expanduser(os.path.expandvars(xdg))
         
     # 2. Intentar ejecutar xdg-user-dir (estándar en Linux)
     try:
@@ -70,7 +69,7 @@ DEFAULTS = {
         "techno": "Techno",
         "phonk": "Phonk",
         "lofi": "Lofi",
-        "remerix": "Remix"
+        "remix": "Remix"
     },
     "genre_map": {
         "Urbano Latino": "Reggaeton",
@@ -123,47 +122,15 @@ DEFAULTS = {
 }
 
 
-def _spinner_install(name: str, cmd: list) -> bool:
-    """Instala un paquete mostrando spinner animado."""
-    import threading, time
-    CYAN  = "\033[96m"
-    GREEN = "\033[92m"
-    RED   = "\033[91m"
-    RESET = "\033[0m"
-
-    frames = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"]
-    result = {"done": False, "ok": False}
-
-    def run():
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        result["ok"]   = r.returncode == 0
-        result["done"] = True
-
-    t = threading.Thread(target=run)
-    t.start()
-    i = 0
-    while not result["done"]:
-        print(f"  {CYAN}{frames[i % len(frames)]}{RESET}  {name}...", end="\r")
-        time.sleep(0.08)
-        i += 1
-    t.join()
-
-    if result["ok"]:
-        print(f"  {GREEN}✓{RESET}  {name}{' ' * 30}")
-    else:
-        print(f"  {RED}✗{RESET}  {name} — falló{' ' * 30}")
-    return result["ok"]
-
-
 def check_dependencies() -> bool:
     """
-    Verifica dependencias al arrancar.
-    Muestra las que faltan e intenta instalarlas automáticamente.
+    Verifica dependencias al arrancar y SOLO informa de las que faltan.
+
+    Nunca instala nada por su cuenta (y menos con sudo): muestra el
+    comando manual para que lo ejecute el usuario si quiere.
     """
     YELLOW = "\033[93m"
-    GREEN  = "\033[92m"
-    BOLD   = "\033[1m"
-    RESET  = "\033[0m"
+    RESET = "\033[0m"
 
     PYTHON_DEPS = [
         ("yt-dlp",   "yt_dlp"),
@@ -171,70 +138,59 @@ def check_dependencies() -> bool:
         ("requests", "requests"),
     ]
 
-    missing_py  = []
-    missing_sys = []
-
+    missing_py = []
     for pip_name, import_name in PYTHON_DEPS:
         try:
             __import__(import_name)
         except ImportError:
             missing_py.append(pip_name)
 
-    if not shutil.which("ffmpeg"):
-        missing_sys.append("ffmpeg")
+    missing_ffmpeg = not shutil.which("ffmpeg")
 
-    # Termux: storage no inicializado
-    if IS_TERMUX:
-        if not (Path.home() / "storage").exists():
-            print(f"  {YELLOW}⚠ Almacenamiento de Termux no inicializado.{RESET}")
-            print("    Ejecuta primero: termux-setup-storage\n")
-            return False
+    if IS_TERMUX and not (Path.home() / "storage").exists():
+        print(f"  {YELLOW}⚠ Almacenamiento de Termux no inicializado.{RESET}")
+        print("    Ejecuta primero: termux-setup-storage\n")
+        return False
 
-    all_missing = missing_py + missing_sys
-    if not all_missing:
+    if not missing_py and not missing_ffmpeg:
         return True
 
-    print(f"\n  {YELLOW}⚠ Faltan dependencias:{RESET}")
-    for dep in all_missing:
-        print(f"    · {dep}")
-    print()
-    print(f"  {BOLD}Instalando...{RESET}\n")
-
-    ok = True
-
-    # Instalar paquetes Python
-    for pkg in missing_py:
-        if not _spinner_install(pkg, [sys.executable, "-m", "pip", "install", pkg, "-q"]):
-            ok = False
-
-    # Instalar ffmpeg según plataforma
-    if "ffmpeg" in missing_sys:
+    print(f"\n  {YELLOW}⚠ Faltan dependencias (no instalo nada sin tu permiso):{RESET}")
+    if missing_py:
+        print(f"    · Python: {', '.join(missing_py)}")
+        print(f"      Instálalas tú con:  {sys.executable} -m pip install "
+              + " ".join(missing_py))
+        print("      (sin yt-dlp no se puede descargar; sin mutagen/requests,")
+        print("       la detección de género se limita a reglas locales)")
+    if missing_ffmpeg:
+        print("    · ffmpeg (necesario para convertir audio al descargar)")
         if IS_TERMUX:
-            _spinner_install("ffmpeg", ["pkg", "install", "-y", "ffmpeg"])
+            print("      Instálalo tú con:  pkg install ffmpeg")
         elif sys.platform == "win32":
-            _spinner_install("ffmpeg", ["winget", "install", "ffmpeg", "-e", "--silent"])
+            print("      Instálalo tú con:  winget install ffmpeg -e")
         elif shutil.which("apt"):
-            _spinner_install("ffmpeg", ["sudo", "apt", "install", "-y", "ffmpeg"])
+            print("      Instálalo tú con:  sudo apt install ffmpeg")
         elif shutil.which("pacman"):
-            _spinner_install("ffmpeg", ["sudo", "pacman", "-S", "--noconfirm", "ffmpeg"])
+            print("      Instálalo tú con:  sudo pacman -S ffmpeg")
         else:
-            print(f"  !  ffmpeg — instala manualmente: sudo apt install ffmpeg")
-            ok = False
-
-    if ok:
-        print(f"\n  {GREEN}✓ Todo listo.{RESET}\n")
-    return ok
+            print("      Instálalo con el gestor de paquetes de tu sistema.")
+    print()
+    return False
 
 
 def load() -> dict:
     if CONFIG_FILE.exists():
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return {**DEFAULTS, **data}
-    return dict(DEFAULTS)
+        cfg = {**DEFAULTS, **data}
+    else:
+        cfg = dict(DEFAULTS)
+    cfg["music_dir"] = str(Path(str(cfg.get("music_dir", ""))).expanduser())
+    return cfg
 
 
 def save(cfg: dict):
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
 
@@ -245,7 +201,7 @@ def setup_wizard() -> dict:
 
     music = input(f"  Carpeta de música [{cfg['music_dir']}]: ").strip()
     if music:
-        cfg["music_dir"] = music
+        cfg["music_dir"] = str(Path(music).expanduser())
 
     email = input(f"  Email para MusicBrainz [{cfg['email'] or 'vacío'}]: ").strip()
     if email:

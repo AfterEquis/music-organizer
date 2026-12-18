@@ -1,9 +1,17 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
 .venv/
-.env
 dist/
 build/
-*.egg-info/
+
+# Configuración personal (rutas, email): nunca al repo
+config.json
 src/aftertune/config.json
+.env
+
+# Manifiestos de movimientos generados al organizar
+.aftertune-manifests/
+
 /run/media/
